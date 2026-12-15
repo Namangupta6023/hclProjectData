@@ -1,13 +1,16 @@
-# DAX Measures
+# Power BI DAX Measures & Calendar Model
 
-Table names used below: **`Sales`** (imported from `data/cleaned_sales.csv`) and **`DimDate`** (calendar table created in DAX).
-Create each item with **Modeling > New measure** (or **New table** for DimDate). Put all measures in a table called `_Measures` (optional, keeps the field list tidy).
+Semantic model tables:
+- **`RetailSales`** — imported from `data/retail_customer_sales_cleaned.csv` (`7,000` transactions)
+- **`DimDate`** — calculated calendar table spanning `2023-01-01` through `2024-12-31`
 
-## 1. Calendar table (Modeling > New table)
+Organize all measures inside a dedicated display folder or `_Measures` table for a clean field pane.
+
+## 1. Calendar Table (`Modeling > New table`)
 ```DAX
 DimDate =
 ADDCOLUMNS (
-    CALENDAR ( DATE ( 2024, 1, 1 ), DATE ( 2025, 12, 31 ) ),
+    CALENDAR ( DATE ( 2023, 1, 1 ), DATE ( 2024, 12, 31 ) ),
     "Year", YEAR ( [Date] ),
     "Quarter", "Q" & QUARTER ( [Date] ),
     "Month No", MONTH ( [Date] ),
@@ -15,54 +18,70 @@ ADDCOLUMNS (
     "Year-Month", FORMAT ( [Date], "YYYY-MM" )
 )
 ```
-Then: select column **Month** > *Column tools* > **Sort by column** > `Month No`.
-Relationship (Model view): `Sales[order_date]` (many) -> `DimDate[Date]` (one), single direction. `Sales[order_date]` must have data type **Date**.
-Create a hierarchy `Date Hierarchy` = Year > Quarter > Month for drill-down.
+Configure sorting and relationships:
+1. Select `DimDate[Month]` -> **Column tools > Sort by column** -> `Month No`.
+2. In **Model view**, link `RetailSales[order_date]` (Many) -> `DimDate[Date]` (One), single cross-filter direction.
+3. Build hierarchy `Date Hierarchy`: `Year` -> `Quarter` -> `Month`.
 
-## 2. KPI measures (the 5 required cards)
+## 2. Executive KPI Measures
 ```DAX
-Total Revenue       = SUM ( Sales[sales_amount] )
-Total Orders        = DISTINCTCOUNT ( Sales[order_id] )
-Total Quantity Sold = SUM ( Sales[quantity] )
-Average Order Value = DIVIDE ( [Total Revenue], [Total Orders] )
-Total Customers     = DISTINCTCOUNT ( Sales[customer_id] )
+Net Revenue = SUM ( RetailSales[sales_amount] )
+
+Gross Revenue = SUM ( RetailSales[gross_amount] )
+
+Total Profit = SUM ( RetailSales[profit_amount] )
+
+Profit Margin % = DIVIDE ( [Total Profit], [Net Revenue] )
+
+Total Orders = DISTINCTCOUNT ( RetailSales[transaction_id] )
+
+Total Units Sold = SUM ( RetailSales[quantity] )
+
+Average Order Value = DIVIDE ( [Net Revenue], [Total Orders] )
+
+Unique Customers = DISTINCTCOUNT ( RetailSales[customer_id] )
 ```
-Format: Revenue and AOV as currency / `#,0`; counts as whole numbers.
 
-## 3. Supporting measures
+## 3. Customer, Discount & Operations Measures
 ```DAX
-Order Lines     = COUNTROWS ( Sales )
-Total Profit    = SUM ( Sales[profit] )           -- available only because this dataset has a cost column
-Profit Margin % = DIVIDE ( [Total Profit], [Total Revenue] )
+Total Discount Given = SUM ( RetailSales[discount_amount] )
 
-Revenue Previous Month =
-CALCULATE ( [Total Revenue], DATEADD ( DimDate[Date], -1, MONTH ) )
+Avg Discount % = AVERAGE ( RetailSales[discount_rate] )
+
+Returned Orders = SUM ( RetailSales[is_returned] )
+
+Return Rate % = DIVIDE ( [Returned Orders], [Total Orders] )
+
+Avg Delivery Days = AVERAGE ( RetailSales[delivery_days] )
+
+Avg Customer Rating = AVERAGE ( RetailSales[customer_rating] )
+```
+
+## 4. Time Intelligence & Ranking Measures
+```DAX
+Revenue Prior Month =
+CALCULATE ( [Net Revenue], DATEADD ( DimDate[Date], -1, MONTH ) )
 
 Revenue MoM % =
-DIVIDE ( [Total Revenue] - [Revenue Previous Month], [Revenue Previous Month] )
+DIVIDE ( [Net Revenue] - [Revenue Prior Month], [Revenue Prior Month] )
 
-Revenue Last Year =
-CALCULATE ( [Total Revenue], SAMEPERIODLASTYEAR ( DimDate[Date] ) )
+Revenue Prior Year =
+CALCULATE ( [Net Revenue], SAMEPERIODLASTYEAR ( DimDate[Date] ) )
 
 Revenue YoY % =
-DIVIDE ( [Total Revenue] - [Revenue Last Year], [Revenue Last Year] )
+DIVIDE ( [Net Revenue] - [Revenue Prior Year], [Revenue Prior Year] )
 
-Running Total Revenue =
+Cumulative Revenue =
 CALCULATE (
-    [Total Revenue],
+    [Net Revenue],
     FILTER ( ALLSELECTED ( DimDate[Date] ), DimDate[Date] <= MAX ( DimDate[Date] ) )
 )
 
-Revenue % of Total =
-DIVIDE ( [Total Revenue], CALCULATE ( [Total Revenue], ALLSELECTED ( Sales ) ) )
+Revenue Share % =
+DIVIDE ( [Net Revenue], CALCULATE ( [Net Revenue], ALLSELECTED ( RetailSales ) ) )
 
-Product Rank =
-RANKX ( ALLSELECTED ( Sales[product_name] ), [Total Revenue], , DESC, DENSE )
+Product Revenue Rank =
+RANKX ( ALLSELECTED ( RetailSales[product_name] ), [Net Revenue], , DESC, DENSE )
 ```
-Notes: YoY and MoM show blank for the first year / month because there is no earlier period in the data - this is correct, not an error.
 
-## 4. Reconciliation helper (optional, put on a hidden page)
-```DAX
-Rows Loaded = COUNTROWS ( Sales )
-```
-Compare with the CSV row count and the values in `reports/test_report.md`.
+> Note: `Revenue MoM %` and `Revenue YoY %` evaluate to blank in the initial period where no historical baseline exists in the dataset.
